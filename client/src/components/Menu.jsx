@@ -3,7 +3,16 @@ import { useState } from 'react';
 const MIN_SIZE = 3;
 const MAX_SIZE = 50;
 
-export default function Menu({ initialRows, initialCols, hasSelectedTile, canUndo, onSubmit, onUndo }) {
+export default function Menu({
+  initialRows,
+  initialCols,
+  hasSelectedTile,
+  canUndo,
+  canRedo,
+  onSubmit,
+  onUndo,
+  onRedo,
+}) {
   const [rows, setRows] = useState(initialRows);
   const [cols, setCols] = useState(initialCols);
   const HandleSubmit = (e) => {
@@ -34,6 +43,9 @@ export default function Menu({ initialRows, initialCols, hasSelectedTile, canUnd
       <button type='button' disabled={!canUndo} onClick={onUndo} className='cursor-pointer rounded
         border-neutral-400 px-4 py-1.5 text-sm font-semibold text-neutral-800 transition-colors
         hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40'>Undo</button>
+      <button type='button' disabled={!canRedo} onClick={onRedo} className='cursor-pointer rounded
+        border-neutral-400 px-4 py-1.5 text-sm font-semibold text-neutral-800 transition-colors
+        hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40'>Redo</button>
     </form>
   );
 }

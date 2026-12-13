@@ -24,9 +24,10 @@ function App() {
     dimensions: { rows: DEFAULT_ROWS, cols: DEFAULT_COLS },
     grid: makeGrid(DEFAULT_ROWS, DEFAULT_COLS),
     history: [],
+    future: [],
   }));
   const [selectedTile, setSelectedTile] = useState(null);
-  const { dimensions, grid, history } = mapState;
+  const { dimensions, grid, history, future } = mapState;
   const HandleUndo = useCallback(() => {
     setSelectedTile(null);
     setMapState((prev) => {
@@ -37,6 +38,27 @@ function App() {
         dimensions: previous.dimensions,
         grid: previous.grid,
         history: prev.history.slice(0, -1),
+        future: [
+          ...prev.future.slice(-(MAX_HISTORY - 1)),
+          { dimensions: prev.dimensions, grid: prev.grid },
+        ],
+      };
+    });
+  }, []);
+  const HandleRedo = useCallback(() => {
+    setSelectedTile(null);
+    setMapState((prev) => {
+      if (prev.future.length === 0)
+        return prev;
+      const next = prev.future[prev.future.length - 1];
+      return {
+        dimensions: next.dimensions,
+        grid: next.grid,
+        history: [
+          ...prev.history.slice(-(MAX_HISTORY - 1)),
+          { dimensions: prev.dimensions, grid: prev.grid },
+        ],
+        future: prev.future.slice(0, -1),
       };
     });
   }, []);
@@ -48,16 +70,23 @@ function App() {
         target.tagName === 'TEXTAREA' ||
         target.isContentEditable
       );
-      if (typing)
+      if (typing || e.altKey)
         return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      const hasModifier = e.ctrlKey || e.metaKey;
+      if (!hasModifier)
+        return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
         HandleUndo();
+      } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+        e.preventDefault();
+        HandleRedo();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [HandleUndo]);
+  }, [HandleUndo, HandleRedo]);
   const HandleMapSubmit = (rows, cols) => {
     setSelectedTile(null);
     setMapState((prev) => ({
@@ -67,6 +96,7 @@ function App() {
         ...prev.history.slice(-(MAX_HISTORY - 1)),
         { dimensions: prev.dimensions, grid: prev.grid },
       ],
+      future: [],
     }));
   };
   const CommitUpdate = (index, updates) => {
@@ -89,6 +119,7 @@ function App() {
           ...prev.history.slice(-(MAX_HISTORY - 1)),
           { dimensions: prev.dimensions, grid: prev.grid },
         ],
+        future: [],
       };
     });
   };
@@ -114,6 +145,7 @@ function App() {
         grid={grid}
         rows={dimensions.rows}
         cols={dimensions.cols}
+        selectedIndex={selectedTile?.index ?? null}
         onTileClick={HandleTileClick}
         onTileDoubleClick={HandleTileDoubleClick}
         onTileRightClick={HandleTileRightClick}
@@ -122,9 +154,11 @@ function App() {
         initialRows={DEFAULT_ROWS}
         initialCols={DEFAULT_COLS}
         canUndo={history.length > 0}
+        canRedo={future.length > 0}
         hasSelectedTile={selectedTile != null}
         onSubmit={HandleMapSubmit}
         onUndo={HandleUndo}
+        onRedo={HandleRedo}
       />
       {selectedTile && (
         <TilePopover

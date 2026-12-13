@@ -29,7 +29,7 @@ export function makeStart() {
 export function makeOpen(value = null, extraSteps = null) {
   if (value !== null && !isBigIntString(value))
     throw new Error(`Invalid value for open tile.`);
-  if (extraSteps !== null && !isBigIntString(value))
+  if (extraSteps !== null && !isBigIntString(extraSteps))
     throw new Error('Invalid extra steps for open tile.');
   return {
     type: TileType.OPEN,

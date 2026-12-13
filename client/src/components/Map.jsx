@@ -20,7 +20,7 @@ export default function Map({ grid, rows, cols, selectedIndex, onTileClick, onTi
     return () => clearTimeout(clickRef.current);
   }, []);
   const handleClick = (e, index, locked) => {
-    clearTimeout(clickRef.timeout);
+    clearTimeout(clickRef.current);
     if (locked || e.detail >= 2)
       return;
     const rect = e.currentTarget.getBoundingClientRect();
