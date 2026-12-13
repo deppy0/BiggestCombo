@@ -1,12 +1,10 @@
-import { useState, StrictMode } from 'react';
+import { useState, StrictMode, useCallback, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import './App.css';
 import Map from './components/Map';
 import Menu from './components/Menu';
 import {
   TileType,
-  makeWall,
-  makeOpen,
   isBorder,
   makeGrid,
   updateTile,
@@ -15,14 +13,84 @@ import TilePopover from './components/TilePopover';
 
 const DEFAULT_ROWS = 10;
 const DEFAULT_COLS = 10;
+const MAX_HISTORY = 50;
+
+function isSameTile(a, b) {
+  return a.type === b.type && a.value === b.value && a.extraSteps === b.extraSteps;
+}
 
 function App() {
-  const [dimensions, setDimensions] = useState({ rows: DEFAULT_ROWS, cols: DEFAULT_COLS });
-  const [grid, setGrid] = useState(() => makeGrid(DEFAULT_ROWS, DEFAULT_COLS));
+  const [mapState, setMapState] = useState(() => ({
+    dimensions: { rows: DEFAULT_ROWS, cols: DEFAULT_COLS },
+    grid: makeGrid(DEFAULT_ROWS, DEFAULT_COLS),
+    history: [],
+  }));
   const [selectedTile, setSelectedTile] = useState(null);
+  const { dimensions, grid, history } = mapState;
+  const HandleUndo = useCallback(() => {
+    setSelectedTile(null);
+    setMapState((prev) => {
+      if (prev.history.length === 0)
+        return prev;
+      const previous = prev.history[prev.history.length - 1];
+      return {
+        dimensions: previous.dimensions,
+        grid: previous.grid,
+        history: prev.history.slice(0, -1),
+      };
+    });
+  }, []);
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      const target = e.target;
+      const typing = target instanceof HTMLElement && (
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable
+      );
+      if (typing)
+        return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        HandleUndo();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [HandleUndo]);
   const HandleMapSubmit = (rows, cols) => {
-    setDimensions({ rows, cols });
-    setGrid(makeGrid(rows, cols));
+    setSelectedTile(null);
+    setMapState((prev) => ({
+      dimensions: { rows, cols },
+      grid: makeGrid(rows, cols),
+      history: [
+        ...prev.history.slice(-(MAX_HISTORY - 1)),
+        { dimensions: prev.dimensions, grid: prev.grid },
+      ],
+    }));
+  };
+  const CommitUpdate = (index, updates) => {
+    setSelectedTile(null);
+    setMapState((prev) => {
+      if (isBorder(index, prev.dimensions.rows, prev.dimensions.cols))
+        return prev;
+      const curr = prev.grid[index];
+      if (!curr || curr.type === TileType.START)
+        return prev;
+      const upd = updateTile(curr, updates);
+      if (isSameTile(curr, upd))
+        return prev;
+      const next = [...prev.grid];
+      next[index] = upd;
+      return {
+        dimensions: prev.dimensions,
+        grid: next,
+        history: [
+          ...prev.history.slice(-(MAX_HISTORY - 1)),
+          { dimensions: prev.dimensions, grid: prev.grid },
+        ],
+      };
+    });
   };
   const HandleTileClick = (index, rect) => {
     if (isBorder(index, dimensions.rows, dimensions.cols))
@@ -32,17 +100,32 @@ function App() {
     setSelectedTile({ index, rect });
   };
   const HandleTileSave = (index, updates) => {
-    setGrid((prev) => {
-      const next = [...prev];
-      next[index] = updateTile(prev[index], updates);
-      return next;
-    });
-    setSelectedTile(null);
+    CommitUpdate(index, updates);
+  };
+  const HandleTileDoubleClick = (index) => {
+    CommitUpdate(index, { type: TileType.WALL });
+  };
+  const HandleTileRightClick = (index) => {
+    CommitUpdate(index, { type: TileType.CLOSED });
   };
   return (
     <main className='flex min-h-screen flex-col items-center justify-center gap-6 bg-neutral-100 p-6'>
-      <Map grid={grid} rows={dimensions.rows} cols={dimensions.cols} onTileClick={HandleTileClick} />
-      <Menu initialRows={DEFAULT_ROWS} initialCols={DEFAULT_COLS} hasSelectedTile={selectedTile != null} onSubmit={HandleMapSubmit} />
+      <Map
+        grid={grid}
+        rows={dimensions.rows}
+        cols={dimensions.cols}
+        onTileClick={HandleTileClick}
+        onTileDoubleClick={HandleTileDoubleClick}
+        onTileRightClick={HandleTileRightClick}
+      />
+      <Menu
+        initialRows={DEFAULT_ROWS}
+        initialCols={DEFAULT_COLS}
+        canUndo={history.length > 0}
+        hasSelectedTile={selectedTile != null}
+        onSubmit={HandleMapSubmit}
+        onUndo={HandleUndo}
+      />
       {selectedTile && (
         <TilePopover
           key={selectedTile.index}

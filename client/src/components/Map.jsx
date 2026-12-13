@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { TileType, isBorder } from '../utils/mapUtils';
 
 const TileStyle = {
@@ -13,7 +14,31 @@ const HoverStyle = {
   [TileType.CLOSED]: 'hover:bg-red-600',
 };
 
-export default function Map({ grid, rows, cols, selectedIndex, onTileClick }) {
+export default function Map({ grid, rows, cols, selectedIndex, onTileClick, onTileDoubleClick, onTileRightClick }) {
+  const clickRef = useRef(null);
+  useEffect(() => {
+    return () => clearTimeout(clickRef.current);
+  }, []);
+  const handleClick = (e, index, locked) => {
+    clearTimeout(clickRef.timeout);
+    if (locked || e.detail >= 2)
+      return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    clickRef.current = setTimeout(() => onTileClick(index, rect), 150);
+  };
+  const handleDoubleClick = (index, locked) => {
+    clearTimeout(clickRef.current)
+    if (locked)
+      return;
+    onTileDoubleClick(index);
+  };
+  const handleContextMenu = (e, index, locked) => {
+    e.preventDefault();
+    clearTimeout(clickRef.current);
+    if (locked)
+      return;
+    onTileRightClick(index);
+  }
   return (
     <div className='w-full max-w-2xl rounded-lg border-2 border-neutral-800 bg-white p-4 shadow-sm'>
         <div className='max-h-[65vh] overflow-auto'>
@@ -24,7 +49,7 @@ export default function Map({ grid, rows, cols, selectedIndex, onTileClick }) {
               }}
             >{grid.map((tile, index) => {
                 const locked = isBorder(index, rows, cols) || tile.type === TileType.START;
-                const selected = selectedIndex === index;                
+                const selected = selectedIndex === index;      
                 const interact_style = locked
                   ? 'cursor-not-allowed'
                   : `cursor-pointer ${HoverStyle[tile.type] ?? ''}`;
@@ -34,7 +59,9 @@ export default function Map({ grid, rows, cols, selectedIndex, onTileClick }) {
                   key={index}
                   type='button'
                   disabled={locked}
-                  onClick={(e) => onTileClick(index, e.currentTarget.getBoundingClientRect())}
+                  onClick={(e) => handleClick(e, index, locked)}
+                  onDoubleClick={() => handleDoubleClick(index, locked)}
+                  onContextMenu={(e) => handleContextMenu(e, index, locked)}
                   className={`
                     flex items-center justify-center overflow-hidden aspect-square w-full px-0.5
                     transition-colors ${TileStyle[tile.type]} ${interact_style}
