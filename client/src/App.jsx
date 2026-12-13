@@ -13,7 +13,7 @@ import TilePopover from './components/TilePopover';
 
 const DEFAULT_ROWS = 10;
 const DEFAULT_COLS = 10;
-const MAX_HISTORY = 50;
+const MAX_HISTORY = 255;
 
 function isSameTile(a, b) {
   return a.type === b.type && a.value === b.value && a.extraSteps === b.extraSteps;
