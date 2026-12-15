@@ -79,14 +79,21 @@ export default function GameMap({
                   onContextMenu={(e) => handleContextMenu(e, index, locked)}
                   className={`
                     relative flex items-center justify-center overflow-hidden aspect-square w-full
-                    px-0.5 transition-colors ${TileStyle[tile.type]} ${interact_style}
-                    ${selected ? 'ring-2 ring-inset ring-blue-500' : ''}
-                    ${current ? 'ring-3 ring-inset ring-amber-400' : ''}
-                    ${!current && visits > 0n ? 'ring-2 ring-inset ring-blue-400/70' : ''}
+                    px-0.5 transition-colors ${TileStyle[tile.type]} ${interact_style} ${
+                      selected
+                        ? 'ring-2 ring-inset ring-blue-500'
+                        : current
+                          ? `ring-3 ring-inset ring-amber-400 ${
+                            tile.type !== TileType.START && tile.type !== TileType.CLOSED
+                              ? 'bg-yellow-400' : ''
+                          }` : !current && visits > 0n
+                            ? 'ring-2 ring-inset ring-blue-400/70'
+                            : ''
+                    }
                   `}
                 >
                   {has_stats && (
-                    <span className='max-w-full select-none truncate text-xs font-semibold leading-none tabular-nums'>
+                    <span className='max-w-full select-none text-xs font-semibold leading-none tabular-nums'>
                       {stats}
                     </span>
                   )}
