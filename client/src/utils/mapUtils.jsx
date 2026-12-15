@@ -11,7 +11,7 @@ export function isBigIntString(value) {
 }
 
 export function randomTileValue() {
-  return String(Math.floor(Math.random() * 201) - 100);
+  return String(Math.floor(Math.random() * 2001) - 1000);
 }
 
 export function randomTileExtraSteps() {
