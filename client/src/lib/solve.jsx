@@ -1,10 +1,10 @@
 import { TileType, isBigIntString } from "../utils/mapUtils";
 
 const DIRECTIONS = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-const DEFAULT_TOP_MOVES = 200;
+const DEFAULT_TOP_MOVES = 50;
 const DEFAULT_TIME_MS = 5000;
 const DEFAULT_EXPLORING_FACTOR = 1.25;
-const DEFAULT_EXPANSION = 200000n;
+const DEFAULT_EXPANSION = 100000n;
 
 class Node {
   constructor(tile, parent, action, score, moves, open_actions) {
@@ -208,7 +208,7 @@ function ucb(node, exploration, min, max) {
   return best_child;
 }
 
-function sample(ranked_actions) {
+function sample(ranked_actions, rng) {
   if (ranked_actions.length === 1)
     return ranked_actions[0];
   let weight = 0;
@@ -218,7 +218,7 @@ function sample(ranked_actions) {
     weights[i] = w;
     weight += w;
   }
-  let r = Math.random() * weight;
+  let r = rng() * weight;
   for (let i = 0; i < ranked_actions.length; i++) {
     r -= weights[i];
     if (r <= 0)
@@ -240,6 +240,16 @@ function expand(start, steps, total_moves, expansion) {
   return path;
 }
 
+function mulberry32(s) {
+  let t = s >>> 0;
+  return () => {
+    t = (t + 0xa3c59ac3) >>> 0;
+    let x = Math.imul(t ^ (t >>> 15), t | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export function solve(grid, rows, cols, options = {}) {
   const { start, values, remaining_steps, neighbors } = parse(grid, rows, cols);
   const {
@@ -248,6 +258,7 @@ export function solve(grid, rows, cols, options = {}) {
     exploration = DEFAULT_EXPLORING_FACTOR,
     max_expanded_moves = DEFAULT_EXPANSION,
   } = options;
+  const rng = mulberry32(DEFAULT_TOP_MOVES); // could be any seed really, but yeah
   const top_moves = Math.max(1, Math.floor(n_top_moves));
   const start_time = performance.now();
   const end_time = start_time + (
@@ -339,7 +350,7 @@ export function solve(grid, rows, cols, options = {}) {
       if (legal.length === 0)
         break;
       const ranked_actions = rank(legal, rem, values, neighbors, top_moves);
-      const chosen = sample(ranked_actions);
+      const chosen = sample(ranked_actions, rng);
       apply(chosen, rem);
       trace.push(chosen);
       sim_tile = chosen.to;
