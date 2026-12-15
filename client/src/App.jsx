@@ -275,7 +275,7 @@ function App() {
         rows={dimensions.rows}
         cols={dimensions.cols}
         selectedIndex={selectedTile?.index ?? null}
-        activeIndex={simulation ? simulation.currentIndex : null}
+        activeIndex={simulation ? simulation.curr_index : null}
         nVisits={simulation ? simulation.nVisits : null}
         readOnly={isSolving || solution != null}
         onTileClick={HandleTileClick}
@@ -289,7 +289,7 @@ function App() {
         </div>
       )}
       {solution && active_candidate && simulation && (
-        <section className='flex w-full max-w-3xl flex-col gap-3 rounded-lg border-2 border-neutral-800
+        <section className='flex w-full max-w-5xl flex-col gap-3 rounded-lg border-2 border-neutral-800
           bg-white px-5 py-4 shadow-sm'>
           <div className='flex flex-wrap items-center justify-between gap-3 text-sm'>
             <div className='flex flex-wrap items-center gap-4 font-mono'>
