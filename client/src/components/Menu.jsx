@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 
 const MIN_SIZE = 3;
 const MAX_SIZE = 50;
-const MIN_SECONDS = 0.1;
-const MAX_SECONDS = 60;
+const MIN_SECONDS = 0.5;
+const MAX_SECONDS = 3600;
 const DEFAULT_SECONDS = 3;
 
 export default function Menu({
@@ -50,7 +50,7 @@ export default function Menu({
   };
   const locked = hasSelectedTile || isSolving;
   return (
-    <form onSubmit={HandleSubmit} className='flex w-full max-w-3xl flex-wrap items-center justify-center
+    <form onSubmit={HandleSubmit} className='flex w-full max-w-4xl flex-wrap items-center justify-center
       gap-4 rounded-lg border-2 border-neutral-800 bg-white px-6 py-4 shadow-sm'>
       <label className='flex items-center gap-2 text-sm font-medium text-neutral-800'>
         Rows
@@ -82,7 +82,7 @@ export default function Menu({
             type='number'
             min={MIN_SECONDS}
             max={MAX_SECONDS}
-            step={0.1}
+            step={0.5}
             value={seconds}
             disabled={locked}
             onChange={(e) => setSeconds(e.target.value)}
