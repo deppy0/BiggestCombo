@@ -83,7 +83,7 @@ function App() {
     setSolveError('');
     setSelectedCandidateIndex(0);
     setStep(0);
-  });
+  }, []);
   const HandleUndo = useCallback(() => {
     if (isSolving)
       return;
@@ -289,7 +289,7 @@ function App() {
         </div>
       )}
       {solution && active_candidate && simulation && (
-        <section className='flex w-full max-w-5xl flex-col gap-3 rounded-lg border-2 border-neutral-800
+        <section className='flex w-full max-w-6xl flex-col gap-3 rounded-lg border-2 border-neutral-800
           bg-white px-5 py-4 shadow-sm'>
           <div className='flex flex-wrap items-center justify-between gap-3 text-sm'>
             <div className='flex flex-wrap items-center gap-4 font-mono'>
@@ -307,10 +307,22 @@ function App() {
               </span>
             </div>
             <div className='flex items-center gap-3 text-xs text-neutral-500'>
-              <span>
-                {solution.stats.iterations.toLocaleString()} rollouts in&#32;
-                {(solution.stats.time_taken / 1000).toFixed(2)}s
-              </span>
+              <div className='flex flex-col items-end justify-end gap-px text-xs text-neutral-500'>
+                <span className={`rounded px-2 py-0.5 font-semibold text-right ${
+                  solution.stats.exhausted
+                    ? 'bg-green-100 text-green-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}>{
+                  solution.stats.exhausted
+                    ? 'Exhausted'
+                    : `Ran out of time (max=${solution.stats.upper_bound.toString()})`
+                }</span>
+                <span>
+                  {solution.stats.iterations.toLocaleString()} rollouts,&#32;
+                  {solution.stats.pruned.toLocaleString()} pruned in&#32;
+                  {(solution.stats.time_taken / 1000).toFixed(2)}s
+                </span>
+              </div>
               {AllCandidates.length > 1 && (
                 <select
                   value={selectedCandidateIndex}
