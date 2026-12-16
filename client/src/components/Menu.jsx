@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import { DEFAULT_TIME_MS } from '../lib/solve';
 
 const MIN_SIZE = 3;
 const MAX_SIZE = 50;
 const MIN_SECONDS = 0.5;
 const MAX_SECONDS = 3600;
-const DEFAULT_SECONDS = 3;
+const DEFAULT_SECONDS = DEFAULT_TIME_MS / 1000;
 
 export default function Menu({
   currentRows,
