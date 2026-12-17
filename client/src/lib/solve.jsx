@@ -1,69 +1,18 @@
-import { better, Node } from "./utils";
+import { Beam, better } from "./utils";
 import { ubound } from "./bounds";
 import { cbfs, csplice, stamp } from "./stamping";
-import { apply, applyh, hash, mulberry32, zobrist } from "./hashing";
-import { rank_rollout, rank_tree } from "./ranking";
-import parse from "./parse";
+import { applyh, hash, zobrist } from "./hashing";
+import hstate from './hstate';
 import legals from "./legals";
-import { ucb } from "./ucb";
+import parse from "./parse";
+import selection from "./selection";
 
 const DEFAULT_TOP_MOVES = 50;
-const DEFAULT_SEED = 0x3ee83e43;
-const DEFAULT_EPSILON = 0.15;
-const DEFAULT_EXPLORING_FACTOR = 1.25;
-const DEFAULT_EXPANSION = 100000n;
+const DEFAULT_START_WIDTH = 16;
+const DEFAULT_MAX_WIDTH = 1048576;
+const DEFAULT_EXPANSION = 1000000000n;
+const MAX_TRANSPOSITION = 134217728;
 export const DEFAULT_TIME_MS = 20000;
-
-const MAX_ROLLOUT = 32;
-const MAX_BFS_TREE = 48;
-const MAX_TRANSPOSITION = 250000;
-
-function sync(node) {
-  let curr = node;
-  while (curr != null) {
-    if (curr.open_actions.length === 0) {
-      let done = true;
-      let max_ubound = curr.best_score;
-      for (let i = 0; i < curr.children.length; i++) {
-        const child = curr.children[i];
-        if (!child.done) {
-          done = false;
-          if (child.upper_bound !== null && (max_ubound === null || child.upper_bound > max_ubound))
-            max_ubound = child.upper_bound;
-        }
-      }
-      if (done) {
-        curr.done = true;
-        curr.upper_bound = curr.best_score;
-      } else if (max_ubound !== null && (curr.upper_bound === null || max_ubound < curr.upper_bound)) {
-        curr.upper_bound = max_ubound;
-      }
-    }
-    curr = curr.parent;
-  }
-}
-
-function sample(ranked_actions, rng, epsilon) {
-  if (ranked_actions.length === 1 || rng() >= epsilon)
-    return ranked_actions[0];
-  const alt_count = ranked_actions.length - 1;
-  if (alt_count === 1)
-    return ranked_actions[1];
-  let weight = 0;
-  const weights = new Array(alt_count);
-  for (let i = 0; i < alt_count; i++) {
-    const w = 1 / (i + 1);
-    weights[i] = w;
-    weight += w;
-  }
-  let r = rng() * weight;
-  for (let i = 0; i < alt_count; i++) {
-    r -= weights[i];
-    if (r <= 0)
-      return ranked_actions[i + 1];
-  }
-  return ranked_actions[1];
-}
 
 function expand(start, steps, total_moves, expansion) {
   if (total_moves > expansion)
@@ -108,10 +57,23 @@ function ptrace(trace, action, values) {
   }
 }
 
+function reconstruct(state, values) {
+  const actions = [];
+  let curr = state;
+  while (curr.parent !== null) {
+    actions.push(curr.action);
+    curr = curr.parent;
+  }
+  const trace = [];
+  for (let i = actions.length - 1; i >= 0; i--)
+    ptrace(trace, actions[i], values);
+  return trace;
+}
+
 function splice(steps, score, moves, rem, values, neighbors, context) {
   const length = steps.length;
   if (length === 0)
-    return { score, moves, steps, min_anchor: 0, spliced: false };
+    return { score, moves, steps, spliced: false };
   const ctx_stamp = stamp(context);
   const { visited, prev } = context;
   const active = [];
@@ -125,9 +87,8 @@ function splice(steps, score, moves, rem, values, neighbors, context) {
     }
   }
   if (active.length === 0)
-    return { score, moves, steps, min_anchor: length, spliced: false };
+    return { score, moves, steps, spliced: false };
   const loops = new Map();
-  let min_anchor = length;
   const attach = (u, w, k) => {
     rem[u] -= k;
     rem[w] -= k;
@@ -139,8 +100,6 @@ function splice(steps, score, moves, rem, values, neighbors, context) {
       loops.set(u, list);
     }
     list.push({ to: w, count: k });
-    if (prev[u] >= 0 && prev[u] < min_anchor)
-      min_anchor = prev[u];
     if (visited[w] !== ctx_stamp) {
       visited[w] = ctx_stamp;
       prev[w] = -1;
@@ -240,7 +199,7 @@ function splice(steps, score, moves, rem, values, neighbors, context) {
     break;
   }
   if (loops.size === 0)
-    return { score, moves, steps, min_anchor: length, spliced: false };
+    return { score, moves, steps, spliced: false };
   const emitted = new Uint8Array(values.length);
   const out = [];
   const emit = (u) => {
@@ -275,7 +234,7 @@ function splice(steps, score, moves, rem, values, neighbors, context) {
     if (i === prev[step.to])
       emit(step.to);
   }
-  return { score, moves, steps: out, min_anchor, spliced: true };
+  return { score, moves, steps: out, spliced: true };
 }
 
 export function solve(grid, rows, cols, options = {}) {
@@ -283,13 +242,13 @@ export function solve(grid, rows, cols, options = {}) {
   const {
     n_top_moves = DEFAULT_TOP_MOVES,
     time_limit = DEFAULT_TIME_MS,
-    exploration = DEFAULT_EXPLORING_FACTOR,
+    start_width = DEFAULT_START_WIDTH,
+    max_width = DEFAULT_MAX_WIDTH,
     max_expanded_moves = DEFAULT_EXPANSION,
-    epsilon = DEFAULT_EPSILON,
-    seed = DEFAULT_SEED,
   } = options;
-  const rng = mulberry32(seed);
   const top_moves = Math.max(1, Math.floor(n_top_moves));
+  const base_width = Math.max(1, Math.floor(start_width));
+  const width_cap = Math.max(base_width, Math.floor(max_width));
   const start_time = performance.now();
   const end_time = start_time + (
     time_limit > 0
@@ -311,6 +270,8 @@ export function solve(grid, rows, cols, options = {}) {
         exhausted: true,
         upper_bound: 0n,
         pruned: 0,
+        beam_width: 0,
+        passes: 0,
       },
     };
   }
@@ -318,23 +279,18 @@ export function solve(grid, rows, cols, options = {}) {
   const ctx_bfs = cbfs(length);
   const ctx_splice = csplice(length);
   const zob = zobrist(length, remaining_steps);
-  const upper_bound = ubound(start, 0n, remaining_steps, values, neighbors, colors, ctx_bfs);
-  const ranking = rank_tree(
-    legals(start, remaining_steps, values, neighbors),
-    remaining_steps,
-    values,
-    neighbors,
-    top_moves,
-    ctx_bfs,
-    MAX_BFS_TREE
-  );
-  const parent = new Node(start, null, null, 0n, 0n, ranking, upper_bound, 0, zob.low, zob.high);
+  const root_low = zob.low;
+  const root_high = zob.high;
+  const root_ub = ubound(start, 0n, 0n, remaining_steps, values, neighbors, colors, ctx_bfs);
+  const root_h = hstate(start, 0n, root_ub.score, remaining_steps, values, neighbors, ctx_bfs);
   const candidates = [];
   const explored = new Set();
-  const transposition = new Set();
-  transposition.add(hash(zob, start));
   const counters = { pruned: 0 };
   let iterations = 0;
+  let best_upper_bound = root_ub.score;
+  let exhausted = false;
+  let passes = 0;
+  let last_width = 0;
   const onDeadEnd = (score, moves, end_tile, steps) => {
     const explore_code = `${score},${moves},${end_tile},${steps.length}`;
     if (explored.has(explore_code))
@@ -349,136 +305,175 @@ export function solve(grid, rows, cols, options = {}) {
     if (candidates.length > top_moves)
       candidates.pop();
   };
-
-  do {
-    iterations++;
-    const rem = remaining_steps.slice();
-    const trace = [];
-    const current_best = candidates[0] ?? null;
-    let node = parent;
-    while (node.open_actions.length === 0 && node.children.length > 0 && !node.done) {
-      const next = ucb(node, exploration, current_best, counters);
-      if (!next) {
-        sync(node);
-        node = null;
-        break;
-      }
-      node = next;
-      apply(node.action, rem);
-      ptrace(trace, node.action, values);
-    }
-    if (!node) {
-      if (parent.done)
-        break;
-      continue;
-    }
-    let pruned = false;
-    if (node.open_actions.length > 0) {
-      const action = node.open_actions.shift();
-      zob.low = node.low_hash;
-      zob.high = node.high_hash;
-      applyh(action, rem, zob);
-      ptrace(trace, action, values);
-      const next_score = node.score + action.gain;
-      const next_moves = node.moves + action.moves;
-      const ub = ubound(action.to, next_score, rem, values, neighbors, colors, ctx_bfs);
-      if (current_best && !better(ub, next_moves, current_best.score, current_best.moves)) {
-        pruned = true;
-        counters.pruned++;
-      } else {
-        const key = hash(zob, action.to);
-        if (transposition.has(key)) {
-          pruned = true;
+  // show greed at W = 1 to rapidly explore then grow stricter over time
+  let width = 1;
+  while (width <= width_cap) {
+    last_width = width;
+    let beam = [
+      new Beam(
+        start,
+        null,
+        null,
+        remaining_steps.slice(),
+        0n,
+        0n,
+        root_ub.score,
+        root_ub.min_moves,
+        root_h,
+        root_low,
+        root_high
+      ),
+    ];
+    const expanded_seen = new Set();
+    let pass_trimmed = false;
+    let pass_max_trimmed_ub = null;
+    let timed_out = false;
+    while (beam.length > 0) {
+      const next_layer = [];
+      const layer_seen = new Set();
+      for (let i = 0; i < beam.length; i++) {
+        const state = beam[i];
+        if (candidates.length > 0 && performance.now() >= end_time) {
+          timed_out = true;
+          break;
+        }
+        const current_best = candidates[0] ?? null;
+        if (
+          current_best &&
+          !better(state.upper_bound, state.min_moves, current_best.score, current_best.moves)
+        ) {
           counters.pruned++;
-        } else {
-          const open_actions = rank_tree(
-            legals(action.to, rem, values, neighbors),
-            rem,
+          state.rem = null;
+          continue;
+        }
+        zob.low = state.low_hash;
+        zob.high = state.high_hash;
+        const state_key = hash(zob, state.tile);
+        if (expanded_seen.has(state_key)) {
+          counters.pruned++;
+          state.rem = null;
+          continue;
+        }
+        if (expanded_seen.size < MAX_TRANSPOSITION)
+          expanded_seen.add(state_key);
+        iterations++;
+        const actions = legals(state.tile, state.rem, values, neighbors);
+        if (actions.length === 0) {
+          const trace = reconstruct(state, values);
+          const spliced = splice(
+            trace,
+            state.score,
+            state.moves,
+            state.rem,
             values,
             neighbors,
-            top_moves,
-            ctx_bfs,
-            MAX_BFS_TREE
+            ctx_splice
           );
-          const child = new Node(
+          state.rem = null;
+          onDeadEnd(spliced.score, spliced.moves, state.tile, spliced.steps);
+          const best_now = candidates[0];
+          if (
+            best_now &&
+            !better(root_ub.score, root_ub.min_moves, best_now.score, best_now.moves)
+          ) {
+            exhausted = true;
+            best_upper_bound = best_now.score;
+            break;
+          }
+          continue;
+        }
+        for (let j = 0; j < actions.length; j++) {
+          const action = actions[j];
+          const next_rem = state.rem.slice();
+          zob.low = state.low_hash;
+          zob.high = state.high_hash;
+          applyh(action, next_rem, zob);
+          const child_key = hash(zob, action.to);
+          if (layer_seen.has(child_key) || expanded_seen.has(child_key)) {
+            counters.pruned++;
+            continue;
+          }
+          const next_score = state.score + action.gain;
+          const next_moves = state.moves + action.moves;
+          const ub = ubound(
             action.to,
-            node,
-            action,
             next_score,
             next_moves,
-            open_actions,
-            ub,
-            trace.length,
-            zob.low,
-            zob.high
+            next_rem,
+            values,
+            neighbors,
+            colors,
+            ctx_bfs
           );
-          node.children.push(child);
-          if (transposition.size < MAX_TRANSPOSITION)
-            transposition.add(key);
-          node = child;
+          const best_ref = candidates[0] ?? null;
+          if (
+            best_ref &&
+            !better(ub.score, ub.min_moves, best_ref.score, best_ref.moves)
+          ) {
+            counters.pruned++;
+            continue;
+          }
+          layer_seen.add(child_key);
+          const h = hstate(action.to, next_score, ub.score, next_rem, values, neighbors, ctx_bfs);
+          next_layer.push(
+            new Beam(
+              action.to,
+              state,
+              action,
+              next_rem,
+              next_score,
+              next_moves,
+              ub.score,
+              ub.min_moves,
+              h,
+              zob.low,
+              zob.high
+            )
+          );
+        }
+        // Release remaining_steps array once all children are generated
+        state.rem = null;
+      }
+      if (exhausted || timed_out)
+        break;
+      const { kept, trimmed, max_trimmed_ub } = selection(next_layer, width);
+      if (trimmed) {
+        pass_trimmed = true;
+        if (
+          max_trimmed_ub !== null &&
+          (pass_max_trimmed_ub === null || max_trimmed_ub > pass_max_trimmed_ub)
+        ) {
+          pass_max_trimmed_ub = max_trimmed_ub;
         }
       }
+      beam = kept;
     }
-
-    if (pruned) {
-      sync(node);
-      if (parent.done)
+    if (!timed_out && !exhausted) {
+      passes++;
+      if (!pass_trimmed) {
+        exhausted = true;
+        best_upper_bound = candidates[0].score;
         break;
-      continue;
-    }
-
-    // trace until dead using fast O(1) rollout heuristic
-    const rollout_epsilon = iterations === 1 ? 0 : epsilon;
-    let sim_tile = node.tile;
-    let sim_score = node.score;
-    let sim_moves = node.moves;
-    while (true) {
-      const legal = legals(sim_tile, rem, values, neighbors);
-      if (legal.length === 0)
-        break;
-      const ranked_actions = rank_rollout(legal, rem, values, neighbors);
-      const chosen = sample(ranked_actions, rng, rollout_epsilon);
-      apply(chosen, rem);
-      ptrace(trace, chosen, values);
-      sim_tile = chosen.to;
-      sim_score += chosen.gain;
-      sim_moves += chosen.moves;
-    }
-    const spliced = splice(trace, sim_score, sim_moves, rem, values, neighbors, ctx_splice);
-    onDeadEnd(spliced.score, spliced.moves, sim_tile, spliced.steps);
-
-    // backtracking
-    let curr = node;
-    while (curr != null) {
-      const use_spliced = curr.trace_length <= spliced.min_anchor + 1;
-      const bp_score = use_spliced ? spliced.score : sim_score;
-      const bp_moves = use_spliced ? spliced.moves : sim_moves;
-      curr.visits++;
-      if (
-        curr.best_score === null ||
-        better(bp_score, bp_moves, curr.best_score, curr.best_moves)
-      ) {
-        curr.best_score = bp_score;
-        curr.best_moves = bp_moves;
       }
-      curr.rollout_scores.push(bp_score);
-      curr.rollout_sum += bp_score;
-      if (curr.rollout_scores.length > MAX_ROLLOUT)
-        curr.rollout_sum -= curr.rollout_scores.shift();
-      curr = curr.parent;
+      if (pass_max_trimmed_ub !== null) {
+        const best_now = candidates[0];
+        const pass_ub =
+          best_now && best_now.score > pass_max_trimmed_ub
+            ? best_now.score
+            : pass_max_trimmed_ub;
+        if (pass_ub < best_upper_bound)
+          best_upper_bound = pass_ub;
+      }
     }
-
-    sync(node);
-    if (parent.done)
+    if (exhausted || timed_out || performance.now() >= end_time)
       break;
-  } while (performance.now() < end_time);
-
-  // conclusion
+    width = width === 1 ? base_width : width * 2;
+  }
   const best = candidates[0];
-  const estimated_ubound = parent.done
+  const estimated_ubound = exhausted
     ? best.score
-    : parent.upper_bound !== null && parent.upper_bound > best.score
-      ? parent.upper_bound
+    : best_upper_bound > best.score
+      ? best_upper_bound
       : best.score;
   const alternatives = candidates.slice(1).map((alt) => ({
     score: alt.score,
@@ -497,9 +492,11 @@ export function solve(grid, rows, cols, options = {}) {
       iterations,
       time_taken: performance.now() - start_time,
       top_moves,
-      exhausted: parent.done,
+      exhausted,
       upper_bound: estimated_ubound,
       pruned: counters.pruned,
+      beam_width: last_width,
+      passes,
     },
   };
 }

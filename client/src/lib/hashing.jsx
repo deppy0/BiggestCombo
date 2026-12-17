@@ -21,7 +21,7 @@ function xorz(z, i, r) {
     low = Number(r) >>> 0;
     high = 0;
   } else {
-    low = Number(r & 4294967296n) >>> 0;
+    low = Number(r & 4294967295n) >>> 0;
     high = Number((r >> 32n) & 4294967295n) >>> 0;
     if (r > 18446744073709551615n) {
       const top = Number((r >> 64n) & 4294967295n) >>> 0;

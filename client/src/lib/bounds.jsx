@@ -4,23 +4,27 @@ function parity(items, cap) {
   items.sort((a, b) => (a.value === b.value ? 0 : a.value > b.value ? -1 : 1));
   let rem = cap;
   let total = 0n;
+  let used = 0n;
   for (let i = 0; i < items.length && rem > 0n; i++) {
     const take = items[i].cap < rem ? items[i].cap : rem;
     total += items[i].value * take;
+    used += take;
     rem -= take;
   }
-  return total;
+  return { score: total, used };
 }
 
-export function gain(val_z, cap_z, neg_costs, neg_caps, count, free_first) {
+function pgain(val_z, cap_z, neg_costs, neg_caps, count, free_first) {
   let rem_cap = cap_z;
   let total = 0n;
+  let used = 0n;
   if (free_first && rem_cap > 0n) {
     total += val_z;
-    rem_cap--;
+    used += 1n;
+    rem_cap -= 1n;
   }
   if (rem_cap <= 0n || count === 0)
-    return total;
+    return { score: total, used };
   for (let i = 1; i < count; i++) {
     const c = neg_costs[i];
     const cap = neg_caps[i];
@@ -39,12 +43,30 @@ export function gain(val_z, cap_z, neg_costs, neg_caps, count, free_first) {
       break;
     const take = neg_caps[i] < rem_cap ? neg_caps[i] : rem_cap;
     total += net * take;
+    used += take;
     rem_cap -= take;
   }
-  return total;
+  return { score: total, used };
 }
 
-export function ubound(tile, score, remaining_steps, values, neighbors, colors, bfs) {
+export function gain(val_z, cap_z, neg_costs, neg_caps, count, free_first) {
+  return pgain(val_z, cap_z, neg_costs, neg_caps, count, free_first).score;
+}
+
+function bipartite(c0, u0, u1) {
+  if (u0 === 0n && u1 === 0n)
+    return 0n;
+  if (c0 === 0) {
+    const m0 = u0 * 2n;
+    const m1 = u1 > 0n ? u1 * 2n - 1n : 0n;
+    return m0 > m1 ? m0 : m1;
+  }
+  const m0 = u0 > 0n ? u0 * 2n - 1n : 0n;
+  const m1 = u1 * 2n;
+  return m0 > m1 ? m0 : m1;
+}
+
+export function ubound(tile, score, moves, remaining_steps, values, neighbors, colors, bfs) {
   const next = stamp(bfs);
   const { queue, seen } = bfs;
   seen[tile] = next;
@@ -63,8 +85,7 @@ export function ubound(tile, score, remaining_steps, values, neighbors, colors, 
     }
   }
   if (tail === 1)
-    return score;
-
+    return { score, min_moves: moves };
   const start_adj = neighbors[tile];
   let cap0 = 0n;
   let cap1 = 0n;
@@ -72,8 +93,11 @@ export function ubound(tile, score, remaining_steps, values, neighbors, colors, 
   let pcap1 = 0n;
   let psum0 = 0n;
   let psum1 = 0n;
+  let paired_u0 = 0n;
+  let paired_u1 = 0n;
   let potential = 0n;
   let max_bonus = 0n;
+  let min_bonus_moves = 0n;
   const neg_costs = [0n, 0n, 0n, 0n];
   const neg_caps = [0n, 0n, 0n, 0n];
   for (let i = 0; i < tail; i++) {
@@ -87,6 +111,7 @@ export function ubound(tile, score, remaining_steps, values, neighbors, colors, 
       cap1 += cap_z;
     if (values[z] <= 0n)
       continue;
+
     const z_adj = neighbors[z];
     let count = 0;
     let nb_cap_sum = 0n;
@@ -106,15 +131,26 @@ export function ubound(tile, score, remaining_steps, values, neighbors, colors, 
         break;
       }
     }
-    const base = gain(values[z], remaining_steps[z], neg_costs, neg_caps, count, false);
-    potential += base;
+    const base = pgain(values[z], cap_z, neg_costs, neg_caps, count, false);
+    potential += base.score;
+    if (colors[z] === 0)
+      paired_u0 += base.used;
+    else
+      paired_u1 += base.used;
+
     if (is_start_adj) {
-      const free = gain(values[z], remaining_steps[z], neg_costs, neg_caps, count, true);
-      const bonus = free - base;
-      if (bonus > max_bonus)
+      const free = pgain(values[z], cap_z, neg_costs, neg_caps, count, true);
+      const bonus = free.score - base.score;
+      const delta_used = free.used - base.used;
+      if (bonus > max_bonus) {
         max_bonus = bonus;
-      nb_cap_sum++;
+        min_bonus_moves = delta_used;
+      } else if (bonus === max_bonus && delta_used < min_bonus_moves) {
+        min_bonus_moves = delta_used;
+      }
+      nb_cap_sum += 1n;
     }
+
     const efficiency_cap = cap_z < nb_cap_sum ? cap_z : nb_cap_sum;
     if (efficiency_cap > 0n) {
       if (colors[z] === 0) {
@@ -126,8 +162,17 @@ export function ubound(tile, score, remaining_steps, values, neighbors, colors, 
       }
     }
   }
-  const paired_potential = potential + max_bonus;
   const c0 = colors[tile];
+  const paired_potential = potential + max_bonus;
+  if (max_bonus > 0n) {
+    if (c0 === 0)
+      paired_u1 += min_bonus_moves;
+    else
+      paired_u0 += min_bonus_moves;
+  }
+  let paired_min = bipartite(c0, paired_u0, paired_u1);
+  if (paired_min === 0n)
+    paired_min = 1n;
   const max_v0 = c0 === 0
     ? (cap0 < cap1 ? cap0 : cap1)
     : (cap0 < cap1 + 1n ? cap0 : cap1 + 1n);
@@ -135,7 +180,7 @@ export function ubound(tile, score, remaining_steps, values, neighbors, colors, 
     ? (cap1 < cap0 ? cap1 : cap0)
     : (cap1 < cap0 + 1n ? cap1 : cap0 + 1n);
   if (pcap0 <= max_v0 && pcap1 <= max_v1)
-    return score + paired_potential;
+    return { score: score + paired_potential, min_moves: moves + paired_min };
   const over0 = pcap0 > max_v0;
   const over1 = pcap1 > max_v1;
   const items0 = over0 ? [] : null;
@@ -156,7 +201,7 @@ export function ubound(tile, score, remaining_steps, values, neighbors, colors, 
     }
     for (let j = 0; j < start_adj.length; j++) {
       if (start_adj[j] === z) {
-        nb_cap_sum++;
+        nb_cap_sum += 1n;
         break;
       }
     }
@@ -168,9 +213,19 @@ export function ubound(tile, score, remaining_steps, values, neighbors, colors, 
         items1.push({ value: values[z], cap: efficiency_cap });
     }
   }
-  const bound0 = over0 ? parity(items0, max_v0) : psum0;
-  const bound1 = over1 ? parity(items1, max_v1) : psum1;
-  const parity_potential = bound0 + bound1;
-  const final_potential = parity_potential < paired_potential ? parity_potential : paired_potential;
-  return score + final_potential;
+  const res0 = over0 ? parity(items0, max_v0) : { score: psum0, used: pcap0 };
+  const res1 = over1 ? parity(items1, max_v1) : { score: psum1, used: pcap1 };
+  const parity_potential = res0.score + res1.score;
+  let parity_min = bipartite(c0, res0.used, res1.used);
+  if (parity_min === 0n)
+    parity_min = 1n;
+
+  if (parity_potential < paired_potential)
+    return { score: score + parity_potential, min_moves: moves + parity_min };
+  if (paired_potential < parity_potential)
+    return { score: score + paired_potential, min_moves: moves + paired_min };
+  return {
+    score: score + paired_potential,
+    min_moves: moves + (parity_min > paired_min ? parity_min : paired_min),
+  };
 }
